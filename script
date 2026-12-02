@@ -4407,6 +4407,7 @@ local function getPlayerBoat()
     return nil
 end
 RunService.RenderStepped:Connect(function()
+    character = player.Character
     if not character or not character.PrimaryPart then return end
     local distance = (character.PrimaryPart.Position - npcPosition).Magnitude
     local distanceInMeters = math.floor(distance / 10)
@@ -4430,74 +4431,102 @@ local islandsToDelete = {
     Mirage = { "ShipwreckIsland", "SandIsland", "TreeIsland", "TinyIsland", "PrehistoricIsland", "KitsuneIsland", "FrozenDimension" },
     Frozen = { "ShipwreckIsland", "SandIsland", "TreeIsland", "TinyIsland", "MysticIsland", "KitsuneIsland", "PrehistoricIsland" }
 }
-local function createToggle(title, toggleKey, islands, islandName, notification)
+-- Tìm Leviathan: nhận biết qua Map.FrozenDimension hoặc điểm đánh dấu trong _WorldOrigin.Locations
+local function FindFrozenDimension()
+    local map = Workspace:FindFirstChild("Map")
+    local m = map and map:FindFirstChild("FrozenDimension")
+    if m then return m end
+    local origin = Workspace:FindFirstChild("_WorldOrigin")
+    local locs = origin and origin:FindFirstChild("Locations")
+    if locs then
+        for _, v in ipairs(locs:GetChildren()) do
+            local n = string.lower(v.Name)
+            if string.find(n, "frozen", 1, true) or string.find(n, "leviathan", 1, true) then
+                return v
+            end
+        end
+    end
+    return nil
+end
+
+local function createToggle(title, toggleKey, islands, islandName, notification, detector)
     local toggle = Tabs.Sea:AddToggle(toggleKey, { Title = title, Default = false })
     Options[toggleKey]:SetValue(false)
-    toggle:OnChanged(function(value) _G[toggleKey] = value end)
+    toggle:OnChanged(function(value)
+        _G[toggleKey] = value
+        notified = false
+    end)
     RunService.RenderStepped:Connect(function()
         if not _G[toggleKey] then
-            notified = false
             return
         end
-        local humanoid = character:FindFirstChild("Humanoid")
-        if not humanoid then return end
-        local function tpToMyBoat()
-            if isTeleporting then return end
-            isTeleporting = true
-            for _, seat in pairs(seatHistory) do
-                if seat and seat.Parent and seat.Name == "VehicleSeat" and not seat.Occupant then
-                    Tween2(seat.CFrame)
-                    break
+        pcall(function()
+            local char = player.Character
+            local humanoid = char and char:FindFirstChild("Humanoid")
+            if not humanoid then return end
+            local function tpToMyBoat()
+                if isTeleporting then return end
+                isTeleporting = true
+                for _, seat in pairs(seatHistory) do
+                    if seat and seat.Parent and seat.Name == "VehicleSeat" and not seat.Occupant then
+                        Tween2(seat.CFrame)
+                        break
+                    end
+                end
+                isTeleporting = false
+            end
+            local boatFound, currentBoat = false, nil
+            for _, boat in pairs(Workspace.Boats:GetChildren()) do
+                local seat = boat:FindFirstChild("VehicleSeat")
+                if seat then
+                    if seat.Occupant == humanoid then
+                        boatFound, currentBoat = true, seat
+                        seatHistory[boat.Name] = seat
+                    elseif seat.Occupant == nil then
+                        tpToMyBoat()
+                    end
                 end
             end
-            isTeleporting = false
-        end
-        local boatFound, currentBoat = false, nil
-        for _, boat in pairs(Workspace.Boats:GetChildren()) do
-            local seat = boat:FindFirstChild("VehicleSeat")
-            if seat then
-                if seat.Occupant == humanoid then
-                    boatFound, currentBoat = true, seat
-                    seatHistory[boat.Name] = seat
-                elseif seat.Occupant == nil then
-                    tpToMyBoat()
+
+            -- kiểm tra đảo mục tiêu TRƯỚC (kể cả khi chưa ngồi thuyền)
+            local found = detector and detector() or Workspace.Map:FindFirstChild(islandName)
+            if found then
+                VirtualInputManager:SendKeyEvent(false, "W", false, game)
+                _G[toggleKey] = false
+                pcall(function() Options[toggleKey]:SetValue(false) end)
+                if not notified then
+                    Fluent:Notify({
+                        Title = "cat egg",
+                        Content = notification,
+                        Duration = 10
+                    })
+                    notified = true
+                end
+                return
+            end
+
+            if not boatFound then return end
+            currentBoat.MaxSpeed = SetSpeedBoat
+            currentBoat.CFrame = CFrame.new(currentBoat.Position) * currentBoat.CFrame.Rotation
+            VirtualInputManager:SendKeyEvent(true, "W", false, game)
+            for _, part in pairs(Workspace.Boats:GetDescendants()) do
+                if part:IsA("BasePart") then part.CanCollide = false end
+            end
+            for _, part in pairs(char:GetDescendants()) do
+                if part:IsA("BasePart") then part.CanCollide = false end
+            end
+            for _, island in ipairs(islands) do
+                local toDelete = Workspace.Map:FindFirstChild(island)
+                if toDelete and toDelete:IsA("Model") then
+                    toDelete:Destroy()
                 end
             end
-        end
-        if not boatFound then return end
-        currentBoat.MaxSpeed = SetSpeedBoat
-        currentBoat.CFrame = CFrame.new(currentBoat.Position) * currentBoat.CFrame.Rotation
-        VirtualInputManager:SendKeyEvent(true, "W", false, game)
-        for _, part in pairs(Workspace.Boats:GetDescendants()) do
-            if part:IsA("BasePart") then part.CanCollide = false end
-        end
-        for _, part in pairs(character:GetDescendants()) do
-            if part:IsA("BasePart") then part.CanCollide = false end
-        end
-        for _, island in ipairs(islands) do
-            local toDelete = Workspace.Map:FindFirstChild(island)
-            if toDelete and toDelete:IsA("Model") then
-                toDelete:Destroy()
-            end
-        end
-        local targetIsland = Workspace.Map:FindFirstChild(islandName)
-        if targetIsland then
-            VirtualInputManager:SendKeyEvent(false, "W", false, game)
-            _G[toggleKey] = false
-            if not notified then
-                Fluent:Notify({
-                    Title = "cat egg",
-                    Content = notification,
-                    Duration = 10
-                })
-                notified = true
-            end
-        end
+        end)
     end)
 end
 createToggle("Auto Find Prehistoric", "AutoFindPrehistoric", islandsToDelete.Prehistoric, "PrehistoricIsland", "Prehistoric Island")
 createToggle("Auto Find Mirage", "AutoFindMirage", islandsToDelete.Mirage, "MysticIsland", "Mystic Island")
-createToggle("Auto Find Leviathan", "AutoFindFrozen", islandsToDelete.Frozen, "FrozenDimension", "Leviathan Island")
+createToggle("Auto Find Leviathan", "AutoFindFrozen", islandsToDelete.Frozen, "FrozenDimension", "Leviathan Island", FindFrozenDimension)
 local AutoComeTikiToggle = Tabs.Sea:AddToggle("AutoComeTiki", {
     Title="Auto Tiki Island",
     Description="",
